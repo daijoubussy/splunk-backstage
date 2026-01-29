@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../plugins/splunk-addon-dev-common" },
+    { "path": "../../plugins/splunk-addon-dev-backend" }
+  ]
+}

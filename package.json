@@ -10,6 +10,8 @@
     "build:common": "npm run build -w plugins/splunk-addon-dev-common",
     "build:backend": "npm run build -w plugins/splunk-addon-dev-backend",
     "build:frontend": "npm run build -w plugins/splunk-addon-dev",
+    "build:app": "npm run build -w packages/backend",
+    "start": "node packages/backend/dist/index.js",
     "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces",
     "clean": "npm run clean --workspaces",
@@ -18,7 +20,8 @@
   "workspaces": [
     "plugins/splunk-addon-dev-common",
     "plugins/splunk-addon-dev-backend",
-    "plugins/splunk-addon-dev"
+    "plugins/splunk-addon-dev",
+    "packages/backend"
   ],
   "devDependencies": {
     "concurrently": "^8.2.0",

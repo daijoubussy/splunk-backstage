@@ -1,0 +1,84 @@
+version: '3.8'
+
+services:
+  # Splunk Add-on Dev Studio - API Backend
+  splunk-addon-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: splunk-addon-dev-studio:latest
+    container_name: splunk-addon-dev-studio
+    restart: unless-stopped
+    ports:
+      # API server
+      - "${API_PORT:-7007}:7007"
+      # Splunk instance ports (dynamically allocated from this range)
+      - "8100-8109:8100-8109"   # Splunk Web
+      - "8190-8199:8190-8199"   # Splunk Mgmt
+      - "8290-8299:8290-8299"   # Splunk HEC
+      - "9678-9687:9678-9687"   # Debug ports
+    environment:
+      - NODE_ENV=production
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - WORKSPACE_PATH=/var/splunk-addon-dev/workspace
+      # Splunk configuration
+      - SPLUNK_IMAGE=${SPLUNK_IMAGE:-splunk/splunk:latest}
+      - SPLUNK_DIND_IMAGE=${SPLUNK_DIND_IMAGE:-splunk-addon-dev-dind:latest}
+      - DOCKER_NETWORK=splunk-addon-dev-network
+      - SPLUNK_PASSWORD=${SPLUNK_PASSWORD:-changeme123}
+      - SPLUNK_WEB_PORT_START=8100
+      - SPLUNK_MGMT_PORT_START=8190
+      - SPLUNK_HEC_PORT_START=8290
+      - MAX_SPLUNK_INSTANCES=${MAX_SPLUNK_INSTANCES:-10}
+      - SPLUNK_MEMORY_LIMIT=${SPLUNK_MEMORY_LIMIT:-2g}
+      - SPLUNK_CPU_LIMIT=${SPLUNK_CPU_LIMIT:-2.0}
+      # GitHub integration (optional)
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_DEFAULT_OWNER=${GITHUB_DEFAULT_OWNER:-}
+    volumes:
+      # Mount Docker socket to manage Splunk containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Persistent workspace for add-on projects
+      - splunk-addon-workspace:/var/splunk-addon-dev/workspace
+      # Persistent state
+      - splunk-addon-state:/var/splunk-addon-dev
+    networks:
+      - splunk-addon-dev-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:7007/api/splunk-addon-dev/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+  # Optional: Build DinD Splunk image on first run
+  # This service exits after building the image
+  splunk-dind-image-builder:
+    image: docker:24-cli
+    container_name: splunk-dind-image-builder
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./docker:/build:ro
+    command: >
+      sh -c "
+        if ! docker image inspect splunk-addon-dev-dind:latest >/dev/null 2>&1; then
+          echo 'Building DinD Splunk image...'
+          docker build -t splunk-addon-dev-dind:latest -f /build/Dockerfile.dind-splunk /build
+          echo 'DinD Splunk image built successfully!'
+        else
+          echo 'DinD Splunk image already exists, skipping build.'
+        fi
+      "
+    networks:
+      - splunk-addon-dev-network
+
+networks:
+  splunk-addon-dev-network:
+    name: splunk-addon-dev-network
+    driver: bridge
+
+volumes:
+  splunk-addon-workspace:
+    name: splunk-addon-workspace
+  splunk-addon-state:
+    name: splunk-addon-state

@@ -1,0 +1,65 @@
+app:
+  title: Splunk Add-on Dev Studio
+  baseUrl: ${APP_BASE_URL:-http://localhost:3000}
+
+backend:
+  baseUrl: ${BACKEND_BASE_URL:-http://localhost:7007}
+  listen:
+    port: 7007
+    host: 0.0.0.0
+  cors:
+    origin: ${CORS_ORIGIN:-http://localhost:3000}
+    methods: [GET, POST, PUT, DELETE, OPTIONS]
+    credentials: true
+  database:
+    client: better-sqlite3
+    connection: /var/splunk-addon-dev/backstage.db
+
+# Splunk Add-on Dev Plugin Configuration
+splunkAddonDev:
+  docker:
+    # Standard Splunk Enterprise image
+    image: ${SPLUNK_IMAGE:-splunk/splunk:latest}
+    # Docker-in-Docker enabled Splunk image
+    dindImage: ${SPLUNK_DIND_IMAGE:-splunk-addon-dev-dind:latest}
+    # Network for inter-container communication
+    network: ${DOCKER_NETWORK:-splunk-addon-dev-network}
+    # Port ranges
+    webPortStart: ${SPLUNK_WEB_PORT_START:-8100}
+    mgmtPortStart: ${SPLUNK_MGMT_PORT_START:-8190}
+    hecPortStart: ${SPLUNK_HEC_PORT_START:-8290}
+    dockerApiPortStart: ${DOCKER_API_PORT_START:-2375}
+    # Default admin password
+    defaultAdminPassword: ${SPLUNK_PASSWORD:-changeme123}
+    # Maximum concurrent instances
+    maxInstances: ${MAX_SPLUNK_INSTANCES:-10}
+    # Resource limits
+    resources:
+      memoryLimit: ${SPLUNK_MEMORY_LIMIT:-2g}
+      cpuLimit: ${SPLUNK_CPU_LIMIT:-2.0}
+    dindResources:
+      memoryLimit: ${SPLUNK_DIND_MEMORY_LIMIT:-4g}
+      cpuLimit: ${SPLUNK_DIND_CPU_LIMIT:-4.0}
+
+  # Workspace directory (mounted volume)
+  workspacePath: /var/splunk-addon-dev/workspace
+
+  # GitHub integration
+  github:
+    token: ${GITHUB_TOKEN:-}
+    defaultOwner: ${GITHUB_DEFAULT_OWNER:-}
+
+  # UCC framework settings
+  ucc:
+    version: "5.35.0"
+    pythonVersion: "3.9"
+
+  # Debug settings
+  debug:
+    debugPortStart: ${DEBUG_PORT_START:-5678}
+    maxDebugSessions: ${MAX_DEBUG_SESSIONS:-5}
+
+integrations:
+  github:
+    - host: github.com
+      token: ${GITHUB_TOKEN:-}
