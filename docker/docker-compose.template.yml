@@ -1,0 +1,61 @@
+#
+# Docker Compose template for Splunk Add-on Dev Studio.
+#
+# This template is used to generate per-app compose files.
+# Variables in ${VAR} are replaced by the backend service.
+#
+# Usage:
+#   This file serves as a reference. The DockerService programmatically
+#   creates containers via the Docker API, but this template documents
+#   the equivalent docker-compose configuration.
+#
+
+version: "3.8"
+
+networks:
+  splunk-addon-dev:
+    name: splunk-addon-dev
+    driver: bridge
+
+services:
+  # ─── Splunk Enterprise Instance ──────────────────────────────────
+  splunk-${APP_NAME}:
+    build:
+      context: .
+      dockerfile: Dockerfile.splunk
+    container_name: splunk-addon-${APP_NAME}
+    hostname: ${APP_NAME}
+    environment:
+      - SPLUNK_START_ARGS=--accept-license
+      - SPLUNK_PASSWORD=${ADMIN_PASSWORD}
+      - SPLUNK_ADD_INDEX=idx_${APP_NAME_NORMALIZED}
+      - SPLUNK_HEC_ENABLE=true
+      - SPLUNK_HEC_TOKEN=${HEC_TOKEN}
+    ports:
+      - "${WEB_PORT}:8000"       # Splunk Web UI
+      - "${MGMT_PORT}:8089"      # Splunk Management API
+      - "${HEC_PORT}:8088"       # HTTP Event Collector
+      - "${DEBUG_PORT}:5678"     # debugpy DAP server
+    volumes:
+      # Mount the UCC build output into Splunk's apps directory
+      - ${WORKSPACE_PATH}/output/${APP_NAME}:/opt/splunk/etc/apps/${APP_NAME}
+      # Mount the full workspace for development access
+      - ${WORKSPACE_PATH}:/opt/splunk/addon-workspace
+    networks:
+      - splunk-addon-dev
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT}
+          cpus: "${CPU_LIMIT}"
+    restart: unless-stopped
+    labels:
+      splunk-addon-dev: "true"
+      splunk-addon-dev.app-id: "${APP_ID}"
+      splunk-addon-dev.app-name: "${APP_NAME}"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s

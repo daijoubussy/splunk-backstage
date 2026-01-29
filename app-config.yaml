@@ -1,0 +1,63 @@
+app:
+  title: Splunk Add-on Dev Studio
+  baseUrl: http://localhost:3000
+
+backend:
+  baseUrl: http://localhost:7007
+  listen:
+    port: 7007
+  database:
+    client: better-sqlite3
+    connection: ':memory:'
+
+# Splunk Add-on Dev Plugin Configuration
+splunkAddonDev:
+  # Docker settings for Splunk Enterprise instances
+  docker:
+    # Splunk Enterprise image to use
+    image: splunk/splunk:latest
+    # Network for inter-container communication
+    network: splunk-addon-dev
+    # Base port range for Splunk web (each instance gets a unique port)
+    webPortStart: 8100
+    # Base port range for Splunk management port
+    mgmtPortStart: 8190
+    # Base port range for HEC (HTTP Event Collector)
+    hecPortStart: 8190
+    # Default admin password (override per-instance)
+    defaultAdminPassword: ${SPLUNK_DEFAULT_PASSWORD}
+    # Maximum number of concurrent instances
+    maxInstances: 10
+    # Resource limits per container
+    resources:
+      memoryLimit: "2g"
+      cpuLimit: "2.0"
+
+  # Workspace directory where add-on projects are stored
+  workspacePath: /var/splunk-addon-dev/workspace
+
+  # GitHub integration
+  github:
+    # GitHub App or PAT for repo operations
+    token: ${GITHUB_TOKEN}
+    # Default org/owner for new repos
+    defaultOwner: ${GITHUB_DEFAULT_OWNER}
+
+  # UCC (Universal Configuration Console) framework settings
+  ucc:
+    # UCC generator version
+    version: "5.35.0"
+    # Python version for add-on development
+    pythonVersion: "3.9"
+
+  # Debug settings
+  debug:
+    # Port range for debugpy DAP servers
+    debugPortStart: 5678
+    # Max debug sessions
+    maxDebugSessions: 5
+
+integrations:
+  github:
+    - host: github.com
+      token: ${GITHUB_TOKEN}

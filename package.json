@@ -1,0 +1,27 @@
+{
+  "name": "@splunk-backstage/root",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "build:common": "npm run build -w plugins/splunk-addon-dev-common",
+    "build:backend": "npm run build -w plugins/splunk-addon-dev-backend",
+    "build:frontend": "npm run build -w plugins/splunk-addon-dev",
+    "lint": "npm run lint --workspaces",
+    "test": "npm run test --workspaces",
+    "clean": "npm run clean --workspaces",
+    "dev": "concurrently \"npm run dev -w plugins/splunk-addon-dev-backend\" \"npm run dev -w plugins/splunk-addon-dev\""
+  },
+  "workspaces": [
+    "plugins/splunk-addon-dev-common",
+    "plugins/splunk-addon-dev-backend",
+    "plugins/splunk-addon-dev"
+  ],
+  "devDependencies": {
+    "concurrently": "^8.2.0",
+    "typescript": "~5.3.0"
+  }
+}

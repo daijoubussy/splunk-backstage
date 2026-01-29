@@ -1,0 +1,240 @@
+{
+  "$schema": "https://raw.githubusercontent.com/splunk/addonfactory-ucc-generator/main/splunk_add_on_ucc_framework/schema/schema.json",
+  "_comment": "This is a reference template for the UCC globalConfig.json. The UCCService generates this dynamically based on user input during app creation.",
+  "meta": {
+    "name": "TA-example-addon",
+    "displayName": "Example Add-on",
+    "version": "1.0.0",
+    "restRoot": "TA_example_addon",
+    "apiVersion": "3.2.0",
+    "schemaVersion": "0.0.3"
+  },
+  "pages": {
+    "configuration": {
+      "title": "Configuration",
+      "description": "Configure the add-on",
+      "tabs": [
+        {
+          "name": "account",
+          "title": "Account",
+          "table": {
+            "header": [
+              { "field": "name", "label": "Account Name" },
+              { "field": "username", "label": "Username" }
+            ],
+            "actions": ["edit", "delete", "clone"]
+          },
+          "entity": [
+            {
+              "field": "name",
+              "label": "Account Name",
+              "type": "text",
+              "required": true,
+              "help": "Enter a unique name for this account.",
+              "validators": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50,
+                  "errorMsg": "Account name must be 1-50 characters."
+                },
+                {
+                  "type": "regex",
+                  "pattern": "^[a-zA-Z]\\w*$",
+                  "errorMsg": "Must start with a letter, alphanumeric only."
+                }
+              ]
+            },
+            {
+              "field": "username",
+              "label": "Username",
+              "type": "text",
+              "required": true,
+              "help": "Username for authentication."
+            },
+            {
+              "field": "password",
+              "label": "Password",
+              "type": "text",
+              "encrypted": true,
+              "required": true,
+              "help": "Password for authentication."
+            }
+          ]
+        },
+        {
+          "name": "logging",
+          "title": "Logging",
+          "entity": [
+            {
+              "field": "loglevel",
+              "label": "Log Level",
+              "type": "singleSelect",
+              "defaultValue": "INFO",
+              "options": {
+                "disableSearch": true,
+                "autoCompleteFields": [
+                  { "label": "DEBUG", "value": "DEBUG" },
+                  { "label": "INFO", "value": "INFO" },
+                  { "label": "WARNING", "value": "WARNING" },
+                  { "label": "ERROR", "value": "ERROR" },
+                  { "label": "CRITICAL", "value": "CRITICAL" }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "proxy",
+          "title": "Proxy",
+          "entity": [
+            {
+              "field": "proxy_enabled",
+              "label": "Enable Proxy",
+              "type": "checkbox",
+              "defaultValue": false
+            },
+            {
+              "field": "proxy_type",
+              "label": "Proxy Type",
+              "type": "singleSelect",
+              "defaultValue": "http",
+              "options": {
+                "disableSearch": true,
+                "autoCompleteFields": [
+                  { "label": "HTTP", "value": "http" },
+                  { "label": "SOCKS5", "value": "socks5" }
+                ]
+              }
+            },
+            {
+              "field": "proxy_url",
+              "label": "Proxy URL",
+              "type": "text",
+              "help": "Proxy server hostname or IP."
+            },
+            {
+              "field": "proxy_port",
+              "label": "Proxy Port",
+              "type": "text",
+              "help": "Proxy server port.",
+              "validators": [
+                {
+                  "type": "number",
+                  "range": [1, 65535],
+                  "errorMsg": "Port must be 1-65535."
+                }
+              ]
+            },
+            {
+              "field": "proxy_username",
+              "label": "Proxy Username",
+              "type": "text"
+            },
+            {
+              "field": "proxy_password",
+              "label": "Proxy Password",
+              "type": "text",
+              "encrypted": true
+            }
+          ]
+        }
+      ]
+    },
+    "inputs": {
+      "title": "Inputs",
+      "description": "Manage data inputs",
+      "table": {
+        "header": [
+          { "field": "name", "label": "Name" },
+          { "field": "interval", "label": "Interval" },
+          { "field": "index", "label": "Index" },
+          { "field": "disabled", "label": "Status" }
+        ],
+        "moreInfo": [
+          { "field": "name", "label": "Name" },
+          { "field": "interval", "label": "Interval" },
+          { "field": "index", "label": "Index" },
+          { "field": "disabled", "label": "Status" },
+          { "field": "account", "label": "Account" }
+        ],
+        "actions": ["edit", "enable", "delete", "clone"]
+      },
+      "services": [
+        {
+          "name": "example_input",
+          "title": "Example Input",
+          "entity": [
+            {
+              "field": "name",
+              "label": "Name",
+              "type": "text",
+              "required": true,
+              "help": "Unique name for this input."
+            },
+            {
+              "field": "interval",
+              "label": "Interval",
+              "type": "text",
+              "required": true,
+              "defaultValue": "300",
+              "help": "Collection interval in seconds."
+            },
+            {
+              "field": "index",
+              "label": "Index",
+              "type": "singleSelect",
+              "required": true,
+              "defaultValue": "default",
+              "options": {
+                "endpointUrl": "data/indexes",
+                "denyList": "^_.*$",
+                "createSearchChoice": true
+              }
+            },
+            {
+              "field": "account",
+              "label": "Account",
+              "type": "singleSelect",
+              "required": true,
+              "options": {
+                "referenceName": "account"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "alerts": [
+    {
+      "name": "example_alert_action",
+      "label": "Example Alert Action",
+      "description": "Performs an action when an alert triggers.",
+      "entity": [
+        {
+          "field": "target_url",
+          "label": "Target URL",
+          "type": "text",
+          "required": true,
+          "help": "URL to send the alert data to."
+        },
+        {
+          "field": "severity",
+          "label": "Severity",
+          "type": "singleSelect",
+          "defaultValue": "medium",
+          "options": {
+            "disableSearch": true,
+            "autoCompleteFields": [
+              { "label": "Low", "value": "low" },
+              { "label": "Medium", "value": "medium" },
+              { "label": "High", "value": "high" },
+              { "label": "Critical", "value": "critical" }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+#
+# Dockerfile for Splunk Add-on Dev Studio instances
+#
+# Extends the official Splunk Enterprise image with:
+# - debugpy for Python step-through debugging
+# - crudini for conf file manipulation
+# - Custom entrypoint for pre-start configuration
+#
+FROM splunk/splunk:latest
+
+USER root
+
+# Install debugging and utility tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3-pip \
+    crudini \
+    curl \
+    jq \
+    vim \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install debugpy for DAP-based Python debugging
+RUN pip3 install --no-cache-dir debugpy>=1.8.0
+
+# Create addon workspace directory
+RUN mkdir -p /opt/splunk/addon-workspace && \
+    chown -R splunk:splunk /opt/splunk/addon-workspace
+
+# Copy custom entrypoint that handles pre-start configuration
+COPY entrypoint.sh /sbin/addon-entrypoint.sh
+RUN chmod +x /sbin/addon-entrypoint.sh
+
+USER splunk
+
+# Expose standard Splunk ports + debugpy port
+EXPOSE 8000 8089 8088 8191 5678
+
+# Use our custom entrypoint that wraps the standard Splunk entrypoint
+ENTRYPOINT ["/sbin/addon-entrypoint.sh"]
+CMD ["start-service"]

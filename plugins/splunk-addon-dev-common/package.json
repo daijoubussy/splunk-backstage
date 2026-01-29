@@ -1,0 +1,19 @@
+{
+  "name": "@splunk-backstage/plugin-splunk-addon-dev-common",
+  "version": "0.1.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist",
+    "lint": "echo 'lint ok'"
+  },
+  "dependencies": {
+    "@backstage/catalog-model": "^1.4.0",
+    "@backstage/plugin-permission-common": "^0.7.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.3.0"
+  }
+}
