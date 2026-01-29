@@ -1,48 +1,82 @@
 import * as fs from 'fs-extra';
 import * as path from 'path';
+import { spawn } from 'child_process';
 import { Logger } from 'winston';
 import type {
   SplunkAddonApp,
   CreateAppRequest,
-  AddonComponents,
-  ModularInputConfig,
-  AlertActionConfig,
-  SearchCommandConfig,
   BuildRequest,
   BuildResponse,
+  UCCValidateResult,
+  UCCPackageResult,
 } from '@splunk-backstage/plugin-splunk-addon-dev-common';
+
+/**
+ * Result shape returned by the Python ucc_wrapper.py script.
+ * All communication is via JSON on stdout.
+ */
+interface PythonResult {
+  success: boolean;
+  error?: string;
+  details?: string;
+  output?: string;
+  stderr?: string;
+  method?: string;
+  packagePath?: string;
+  addonDir?: string;
+  message?: string;
+  files?: string[];
+  warnings?: string[];
+  errors?: string[];
+  meta?: Record<string, unknown>;
+  configPath?: string;
+  appName?: string;
+  sizeMb?: number;
+}
 
 /**
  * Manages UCC (Universal Configuration Console) framework scaffolding
  * and build operations for Splunk add-ons.
  *
- * The UCC framework generates Splunk-compliant add-on packages from
- * a globalConfig.json specification and Python source files.
+ * All heavy lifting is delegated to the Python ucc_wrapper.py script, which
+ * can import and call the real `splunk-add-on-ucc-framework` package directly.
+ * This keeps the TypeScript side as a thin orchestration layer while Python
+ * owns the UCC logic.
+ *
+ * The wrapper supports three build strategies (tried in order):
+ *   1. Direct Python import of splunk_add_on_ucc_framework.build
+ *   2. CLI invocation of `ucc-gen build`
+ *   3. Manual fallback that copies package/ and installs deps
  */
 export class UCCService {
   private logger: Logger;
   private workspacePath: string;
   private uccVersion: string;
   private pythonVersion: string;
-  private templatesDir: string;
+  private pythonBinary: string;
+  private wrapperScript: string;
 
   constructor(options: {
     workspacePath: string;
     uccVersion: string;
     pythonVersion: string;
+    pythonBinary?: string;
     logger: Logger;
   }) {
     this.workspacePath = options.workspacePath;
     this.uccVersion = options.uccVersion;
     this.pythonVersion = options.pythonVersion;
+    this.pythonBinary = options.pythonBinary || 'python3';
     this.logger = options.logger;
-    this.templatesDir = path.resolve(__dirname, '../../templates');
+    this.wrapperScript = path.resolve(__dirname, '../../../../scripts/ucc_wrapper.py');
   }
 
+  // ─── Init: scaffold a new add-on project ──────────────────────────────────
+
   /**
-   * Scaffold a new add-on project using the UCC framework structure.
-   * Creates the full directory layout, globalConfig.json, app.manifest,
-   * and initial Python source files based on the requested components.
+   * Scaffold a new add-on project by calling into the Python wrapper's `init`
+   * command. The Python side creates the full directory structure, generates
+   * globalConfig.json, app.manifest, app.conf, and all Python source stubs.
    */
   async scaffoldAddon(request: CreateAppRequest): Promise<string> {
     const addonDir = path.join(this.workspacePath, request.appName);
@@ -51,59 +85,83 @@ export class UCCService {
       throw new Error(`Add-on directory already exists: ${addonDir}`);
     }
 
-    this.logger.info(`Scaffolding add-on: ${request.appName} at ${addonDir}`);
+    this.logger.info(`Scaffolding add-on via Python wrapper: ${request.appName}`);
 
-    // Create the UCC project structure
-    await this.createDirectoryStructure(addonDir, request);
+    // Write the config to a temp file so we don't hit arg-length limits
+    const configPath = path.join(this.workspacePath, `.tmp-init-${request.appName}.json`);
+    await fs.writeJson(configPath, request);
 
-    // Generate globalConfig.json (UCC specification file)
-    await this.generateGlobalConfig(addonDir, request);
+    try {
+      const result = await this.runPython([
+        'init',
+        '--config-file', configPath,
+        '--output', this.workspacePath,
+      ]);
 
-    // Generate app.manifest
-    await this.generateAppManifest(addonDir, request);
+      if (!result.success) {
+        throw new Error(result.error || 'UCC init failed');
+      }
 
-    // Generate app.conf
-    await this.generateAppConf(addonDir, request);
-
-    // Generate Python source files for each component
-    if (request.components) {
-      await this.generateComponentSources(addonDir, request.appName, request.components);
+      this.logger.info(
+        `Scaffolding complete: ${request.appName} (${result.files?.length ?? 0} files created)`,
+      );
+      return result.addonDir || addonDir;
+    } finally {
+      // Clean up temp config
+      await fs.remove(configPath).catch(() => {});
     }
-
-    // Generate requirements file
-    await this.generateRequirements(addonDir);
-
-    // Generate .conf-spec files
-    await this.generateConfSpecs(addonDir, request);
-
-    this.logger.info(`Scaffolding complete for ${request.appName}`);
-    return addonDir;
   }
 
+  // ─── Build: compile the add-on package ────────────────────────────────────
+
   /**
-   * Run the UCC build process to generate the output package.
+   * Run the UCC build process by calling the Python wrapper's `build` command.
+   *
+   * The Python side will:
+   *   1. Try to import splunk_add_on_ucc_framework and call build() directly
+   *   2. Fall back to invoking `ucc-gen build` CLI
+   *   3. Fall back to a manual build that copies package/ and installs deps
+   *
+   * The result includes which method was used, so the frontend can show
+   * appropriate messaging about the build quality.
    */
   async buildAddon(app: SplunkAddonApp, request: BuildRequest): Promise<BuildResponse> {
     const addonDir = app.workspacePath;
+    const sourceDir = path.join(addonDir, 'package');
     const outputDir = path.join(addonDir, 'output');
 
-    this.logger.info(`Building add-on: ${app.appName}`);
+    this.logger.info(`Building add-on via Python wrapper: ${app.appName}`);
 
     try {
-      // Clean previous output
-      await fs.remove(outputDir);
-      await fs.ensureDir(outputDir);
+      const args = [
+        'build',
+        '--source', sourceDir,
+        '--output', outputDir,
+        '--python-binary', this.pythonBinary,
+      ];
 
-      // In a real implementation, this would call `ucc-gen build`
-      // For now, we replicate the UCC build output structure
-      const buildOutput = await this.runUCCBuild(addonDir, app.appName);
+      if (app.version) {
+        args.push('--ta-version', app.version);
+      }
+
+      const result = await this.runPython(args);
+
+      const buildMethod = result.method || 'unknown';
+      const warnings = result.warnings || [];
+
+      if (buildMethod === 'manual_fallback') {
+        warnings.unshift(
+          'Built using manual fallback — install splunk-add-on-ucc-framework for full UCC build support',
+        );
+      }
 
       return {
-        success: true,
-        output: buildOutput,
-        packagePath: path.join(outputDir, app.appName),
-        warnings: [],
-        errors: [],
+        success: result.success,
+        output: result.output || result.message || '',
+        packagePath: result.packagePath || path.join(outputDir, app.appName),
+        warnings,
+        errors: result.errors || (result.error ? [result.error] : []),
+        buildMethod,
       };
     } catch (err: any) {
       this.logger.error(`Build failed for ${app.appName}: ${err.message}`);
@@ -115,732 +173,185 @@ export class UCCService {
     }
   }
 
-  // ─── Private scaffolding methods ───────────────────────────────────
+  // ─── Validate: check globalConfig.json ────────────────────────────────────
 
-  private async createDirectoryStructure(
-    addonDir: string,
-    request: CreateAppRequest,
-  ): Promise<void> {
-    const dirs = [
-      // UCC source structure
-      'package',
-      'package/bin',
-      'package/lib',
-      'package/default',
-      'package/default/data/ui/views',
-      'package/default/data/ui/nav',
-      'package/metadata',
-      'package/static',
-      'package/appserver/static',
-      'package/README',
-      // Output directory (generated by UCC build)
-      'output',
-      // Additional source directories
-      'tests',
-      'lib',
-    ];
+  /**
+   * Validate a globalConfig.json against the UCC schema.
+   * Delegates to the Python wrapper which can use the framework's own validator.
+   */
+  async validateConfig(appOrPath: SplunkAddonApp | string): Promise<UCCValidateResult> {
+    const configPath = typeof appOrPath === 'string'
+      ? appOrPath
+      : path.join(appOrPath.workspacePath, 'globalConfig.json');
 
-    for (const dir of dirs) {
-      await fs.ensureDir(path.join(addonDir, dir));
-    }
-  }
+    this.logger.info(`Validating globalConfig: ${configPath}`);
 
-  private async generateGlobalConfig(
-    addonDir: string,
-    request: CreateAppRequest,
-  ): Promise<void> {
-    const components = request.components || {};
+    const result = await this.runPython([
+      'validate',
+      '--config-path', configPath,
+    ]);
 
-    const globalConfig: Record<string, any> = {
-      meta: {
-        name: request.appName,
-        displayName: request.displayName,
-        version: request.version,
-        restRoot: request.appName.replace(/-/g, '_'),
-        apiVersion: '3.2.0',
-        schemaVersion: '0.0.3',
-      },
-      pages: {
-        configuration: {
-          title: 'Configuration',
-          description: `Configure ${request.displayName}`,
-          tabs: [
-            {
-              name: 'account',
-              title: 'Account',
-              table: {
-                header: [
-                  { field: 'name', label: 'Account Name' },
-                  { field: 'username', label: 'Username' },
-                ],
-                actions: ['edit', 'delete', 'clone'],
-              },
-              entity: [
-                {
-                  field: 'name',
-                  label: 'Account Name',
-                  type: 'text',
-                  required: true,
-                  help: 'Enter a unique name for this account.',
-                  validators: [
-                    {
-                      type: 'string',
-                      minLength: 1,
-                      maxLength: 50,
-                      errorMsg: 'Account name must be 1-50 characters.',
-                    },
-                    {
-                      type: 'regex',
-                      pattern: '^[a-zA-Z]\\w*$',
-                      errorMsg: 'Account name must start with a letter and contain only alphanumeric characters.',
-                    },
-                  ],
-                },
-                {
-                  field: 'username',
-                  label: 'Username',
-                  type: 'text',
-                  required: true,
-                  help: 'Enter the username for authentication.',
-                },
-                {
-                  field: 'password',
-                  label: 'Password',
-                  type: 'text',
-                  encrypted: true,
-                  required: true,
-                  help: 'Enter the password for authentication.',
-                },
-              ],
-            },
-            {
-              name: 'logging',
-              title: 'Logging',
-              entity: [
-                {
-                  field: 'loglevel',
-                  label: 'Log Level',
-                  type: 'singleSelect',
-                  defaultValue: 'INFO',
-                  options: {
-                    disableSearch: true,
-                    autoCompleteFields: [
-                      { label: 'DEBUG', value: 'DEBUG' },
-                      { label: 'INFO', value: 'INFO' },
-                      { label: 'WARNING', value: 'WARNING' },
-                      { label: 'ERROR', value: 'ERROR' },
-                      { label: 'CRITICAL', value: 'CRITICAL' },
-                    ],
-                  },
-                },
-              ],
-            },
-          ],
-        },
-        inputs: {
-          title: 'Inputs',
-          description: 'Manage data inputs',
-          table: {
-            header: [
-              { field: 'name', label: 'Name' },
-              { field: 'interval', label: 'Interval' },
-              { field: 'index', label: 'Index' },
-              { field: 'disabled', label: 'Status' },
-            ],
-            moreInfo: [
-              { field: 'name', label: 'Name' },
-              { field: 'interval', label: 'Interval' },
-              { field: 'index', label: 'Index' },
-              { field: 'disabled', label: 'Status' },
-            ],
-            actions: ['edit', 'enable', 'delete', 'clone'],
-          },
-          services: this.buildInputServices(components.modularInputs || []),
-        },
-      },
+    return {
+      valid: result.success,
+      errors: result.errors || [],
+      warnings: result.warnings || [],
+      configPath,
+      meta: result.meta as Record<string, string> | undefined,
     };
-
-    // Add alert actions to globalConfig if present
-    if (components.alertActions && components.alertActions.length > 0) {
-      globalConfig.alerts = components.alertActions.map(alert => ({
-        name: alert.name,
-        label: alert.label,
-        description: alert.description,
-        iconPath: alert.iconPath,
-        entity: (alert.parameters || []).map(param => ({
-          field: param.name,
-          label: param.title,
-          type: this.mapParamTypeToUCC(param.type),
-          required: param.required,
-          help: param.description,
-          defaultValue: param.defaultValue,
-        })),
-      }));
-    }
-
-    await fs.writeJson(
-      path.join(addonDir, 'globalConfig.json'),
-      globalConfig,
-      { spaces: 2 },
-    );
   }
 
-  private buildInputServices(inputs: ModularInputConfig[]): any[] {
-    if (inputs.length === 0) {
-      // Create a default example input
-      return [
-        {
-          name: 'example_input',
-          title: 'Example Input',
-          entity: [
-            {
-              field: 'name',
-              label: 'Name',
-              type: 'text',
-              required: true,
-              help: 'Enter a unique name for this input.',
-            },
-            {
-              field: 'interval',
-              label: 'Interval',
-              type: 'text',
-              required: true,
-              defaultValue: '300',
-              help: 'Collection interval in seconds.',
-            },
-            {
-              field: 'index',
-              label: 'Index',
-              type: 'singleSelect',
-              required: true,
-              defaultValue: 'default',
-              options: {
-                endpointUrl: 'data/indexes',
-                denyList: '^_.*$',
-                createSearchChoice: true,
-              },
-            },
-          ],
-        },
-      ];
+  // ─── Package: create distributable archive ────────────────────────────────
+
+  /**
+   * Create a .tar.gz / .spl distributable from build output.
+   */
+  async packageAddon(app: SplunkAddonApp, outputPath?: string): Promise<UCCPackageResult> {
+    const buildDir = path.join(app.workspacePath, 'output');
+
+    this.logger.info(`Packaging add-on: ${app.appName}`);
+
+    const args = ['package', '--build-dir', buildDir];
+    if (outputPath) {
+      args.push('--output', outputPath);
     }
 
-    return inputs.map(input => ({
-      name: input.name,
-      title: input.title,
-      entity: [
-        {
-          field: 'name',
-          label: 'Name',
-          type: 'text',
-          required: true,
-        },
-        {
-          field: 'interval',
-          label: 'Interval',
-          type: 'text',
-          required: true,
-          defaultValue: '300',
-        },
-        {
-          field: 'index',
-          label: 'Index',
-          type: 'singleSelect',
-          required: true,
-          defaultValue: 'default',
-          options: {
-            endpointUrl: 'data/indexes',
-            denyList: '^_.*$',
-            createSearchChoice: true,
-          },
-        },
-        ...input.parameters.map(param => ({
-          field: param.name,
-          label: param.title,
-          type: this.mapParamTypeToUCC(param.type),
-          required: param.required,
-          help: param.description,
-          defaultValue: param.defaultValue,
-        })),
-      ],
-    }));
-  }
+    const result = await this.runPython(args);
 
-  private mapParamTypeToUCC(type: string): string {
-    const mapping: Record<string, string> = {
-      text: 'text',
-      password: 'text', // with encrypted: true
-      checkbox: 'checkbox',
-      dropdown: 'singleSelect',
-      multi_dropdown: 'multipleSelect',
-      radio: 'radio',
+    return {
+      success: result.success,
+      packagePath: result.packagePath,
+      appName: result.appName || app.appName,
+      sizeMb: result.sizeMb,
+      error: result.error,
     };
-    return mapping[type] || 'text';
   }
 
-  private async generateAppManifest(
-    addonDir: string,
-    request: CreateAppRequest,
-  ): Promise<void> {
-    const manifest = {
-      schemaVersion: '2.0.0',
-      info: {
-        title: request.displayName,
-        id: {
-          group: null,
-          name: request.appName,
-          version: request.version,
-        },
-        author: [
-          {
-            name: request.author,
-            email: '',
-            company: '',
-          },
-        ],
-        releaseDate: null,
-        description: request.description,
-        classification: {
-          intendedAudience: null,
-          categories: ['IT Operations'],
-          developmentStatus: 'Alpha',
-        },
-        commonInformationModels: null,
-        license: {
-          name: null,
-          text: null,
-          uri: null,
-        },
-      },
-      dependencies: {},
-      tasks: [],
-      inputGroups: {},
-      incompatibleApps: {},
-      platformRequirements: {
-        splunk: {
-          Enterprise: '*',
-        },
-      },
-    };
+  // ─── Ensure UCC framework is installed ────────────────────────────────────
 
-    await fs.writeJson(
-      path.join(addonDir, 'app.manifest'),
-      manifest,
-      { spaces: 2 },
-    );
-  }
+  /**
+   * Check whether the UCC framework Python package is installed, and
+   * optionally install it. Returns the installed version or null.
+   */
+  async ensureUCCInstalled(install: boolean = false): Promise<string | null> {
+    // Check current installation
+    const checkResult = await this.runPythonRaw([
+      '-c',
+      'import splunk_add_on_ucc_framework; print(splunk_add_on_ucc_framework.__version__)',
+    ]).catch(() => null);
 
-  private async generateAppConf(
-    addonDir: string,
-    request: CreateAppRequest,
-  ): Promise<void> {
-    const appConf = `#
-# app.conf for ${request.displayName}
-#
-# Generated by Splunk Add-on Dev Studio
-#
-
-[install]
-is_configured = false
-state = enabled
-build = 1
-
-[ui]
-is_visible = true
-label = ${request.displayName}
-
-[launcher]
-author = ${request.author}
-description = ${request.description}
-version = ${request.version}
-
-[package]
-id = ${request.appName}
-check_for_updates = true
-`;
-
-    await fs.writeFile(
-      path.join(addonDir, 'package/default/app.conf'),
-      appConf,
-    );
-
-    // Metadata
-    const metaConf = `[]
-export = system
-`;
-    await fs.writeFile(
-      path.join(addonDir, 'package/metadata/default.meta'),
-      metaConf,
-    );
-  }
-
-  private async generateComponentSources(
-    addonDir: string,
-    appName: string,
-    components: Partial<AddonComponents>,
-  ): Promise<void> {
-    const binDir = path.join(addonDir, 'package/bin');
-
-    // Generate modular input scripts
-    if (components.modularInputs) {
-      for (const input of components.modularInputs) {
-        await this.generateModularInput(binDir, appName, input);
-      }
+    if (checkResult && checkResult.exitCode === 0) {
+      const version = checkResult.stdout.trim();
+      this.logger.info(`UCC framework installed: v${version}`);
+      return version;
     }
 
-    // Generate alert action scripts
-    if (components.alertActions) {
-      for (const action of components.alertActions) {
-        await this.generateAlertAction(binDir, appName, action);
-      }
+    if (!install) {
+      this.logger.warn('UCC framework not installed');
+      return null;
     }
 
-    // Generate search command scripts
-    if (components.searchCommands) {
-      for (const cmd of components.searchCommands) {
-        await this.generateSearchCommand(binDir, appName, cmd);
+    // Install it
+    this.logger.info(`Installing UCC framework v${this.uccVersion}...`);
+    const installResult = await this.runPythonRaw([
+      '-m', 'pip', 'install', '--quiet',
+      `splunk-add-on-ucc-framework==${this.uccVersion}`,
+    ]);
+
+    if (installResult.exitCode !== 0) {
+      this.logger.error(`Failed to install UCC framework: ${installResult.stderr}`);
+      return null;
+    }
+
+    // Verify
+    const verifyResult = await this.runPythonRaw([
+      '-c',
+      'import splunk_add_on_ucc_framework; print(splunk_add_on_ucc_framework.__version__)',
+    ]).catch(() => null);
+
+    return verifyResult?.exitCode === 0 ? verifyResult.stdout.trim() : null;
+  }
+
+  // ─── Python process execution ─────────────────────────────────────────────
+
+  /**
+   * Run the ucc_wrapper.py script with the given arguments.
+   * Parses JSON from stdout and returns the structured result.
+   */
+  private async runPython(args: string[]): Promise<PythonResult> {
+    const fullArgs = [this.wrapperScript, ...args];
+    const raw = await this.runPythonRaw(fullArgs);
+
+    // Parse JSON from stdout
+    const stdout = raw.stdout.trim();
+    if (!stdout) {
+      if (raw.exitCode !== 0) {
+        return {
+          success: false,
+          error: `Python process exited with code ${raw.exitCode}`,
+          details: raw.stderr,
+        };
       }
+      return { success: true, output: '' };
+    }
+
+    try {
+      return JSON.parse(stdout);
+    } catch {
+      // If we can't parse JSON, treat stdout as plain output
+      return {
+        success: raw.exitCode === 0,
+        output: stdout,
+        error: raw.exitCode !== 0 ? stdout : undefined,
+        details: raw.stderr,
+      };
     }
   }
 
-  private async generateModularInput(
-    binDir: string,
-    appName: string,
-    input: ModularInputConfig,
-  ): Promise<void> {
-    const restRoot = appName.replace(/-/g, '_');
-    const script = `
-import import_declare_test  # noqa: F401
+  /**
+   * Spawn a Python subprocess and capture its output.
+   */
+  private runPythonRaw(args: string[]): Promise<{
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+  }> {
+    return new Promise((resolve, reject) => {
+      const proc = spawn(this.pythonBinary, args, {
+        cwd: this.workspacePath,
+        env: {
+          ...process.env,
+          PYTHONUNBUFFERED: '1',
+        },
+        timeout: 300_000, // 5 minute timeout
+      });
 
-import sys
-import json
+      let stdout = '';
+      let stderr = '';
 
-from splunklib import modularinput as smi
-from solnlib import conf_manager, log
-from solnlib.modular_input import checkpointer
+      proc.stdout.on('data', (data: Buffer) => {
+        stdout += data.toString();
+      });
 
-APP_NAME = "${appName}"
-ADDON_NAME = "${restRoot}"
-
-
-def logger_for_input(input_name: str) -> log.Logs:
-    return log.Logs().get_logger(
-        f"{ADDON_NAME}_{input_name}",
-    )
-
-
-class ${this.toPascalCase(input.name)}(smi.Script):
-    """${input.description || input.title}"""
-
-    def get_scheme(self) -> smi.Scheme:
-        scheme = smi.Scheme("${input.title}")
-        scheme.description = "${input.description || input.title}"
-        scheme.use_external_validation = True
-        scheme.streaming_mode_xml = True
-        scheme.use_single_instance = False
-${input.parameters.map(p => `
-        scheme.add_argument(
-            smi.Argument(
-                "${p.name}",
-                title="${p.title}",
-                description="${p.description}",
-                required_on_create=${p.required ? 'True' : 'False'},
-                data_type=smi.Argument.data_type_string,
-            )
-        )`).join('\n')}
-        return scheme
-
-    def validate_input(self, definition: smi.ValidationDefinition) -> None:
-        # Add input validation logic here
-        pass
-
-    def stream_events(
-        self, inputs: smi.InputDefinition, event_writer: smi.EventWriter
-    ) -> None:
-        for input_name, input_item in inputs.inputs.items():
-            normalized_input_name = input_name.split("/")[-1]
-            logger = logger_for_input(normalized_input_name)
-            logger.info(f"Starting input: {normalized_input_name}")
-
-            try:
-                # ───────────────────────────────────────────
-                # YOUR DATA COLLECTION LOGIC HERE
-                # ───────────────────────────────────────────
-                #
-                # Example:
-                # event = smi.Event(
-                #     data=json.dumps({"message": "hello"}),
-                #     index=input_item.get("index", "default"),
-                #     sourcetype="${restRoot}:${input.name}",
-                #     source=normalized_input_name,
-                # )
-                # event_writer.write_event(event)
-
-                logger.info(f"Completed input: {normalized_input_name}")
-
-            except Exception:
-                logger.exception(
-                    f"Exception in input: {normalized_input_name}"
-                )
-                raise
-
-
-if __name__ == "__main__":
-    exit_code = ${this.toPascalCase(input.name)}().run(sys.argv)
-    sys.exit(exit_code)
-`.trimStart();
-
-    await fs.writeFile(path.join(binDir, `${input.name}.py`), script);
-  }
-
-  private async generateAlertAction(
-    binDir: string,
-    appName: string,
-    action: AlertActionConfig,
-  ): Promise<void> {
-    const restRoot = appName.replace(/-/g, '_');
-    const script = `
-import import_declare_test  # noqa: F401
-
-import sys
-import json
-import os
-
-from splunklib.modularinput import Script
-from solnlib import log
-
-APP_NAME = "${appName}"
-ADDON_NAME = "${restRoot}"
-
-
-def process_event(helper, *args, **kwargs):
-    """
-    ${action.description || action.label}
-
-    This function is called for each triggered alert action.
-
-    :param helper: Alert action helper providing access to:
-        - helper.settings: Alert action parameters
-        - helper.log_info/debug/warning/error: Logging methods
-        - helper.send_http_request: Make HTTP requests
-        - helper.get_param: Get parameter value by name
-        - helper.get_global_setting: Get global config value
-    """
-    helper.log_info("Alert action ${action.name} triggered")
-
-    # Access alert action parameters
-${action.parameters.map(p => `    ${p.name} = helper.get_param("${p.name}")
-    helper.log_debug(f"${p.name}={${p.name}}")`).join('\n')}
-
-    # Access the events that triggered the alert
-    events = helper.get_events()
-    for event in events:
-        helper.log_info(f"Processing event: {json.dumps(event)}")
-
-    # ───────────────────────────────────────────
-    # YOUR ALERT ACTION LOGIC HERE
-    # ───────────────────────────────────────────
-
-    return 0
-`.trimStart();
-
-    await fs.writeFile(path.join(binDir, `${action.name}.py`), script);
-  }
-
-  private async generateSearchCommand(
-    binDir: string,
-    appName: string,
-    cmd: SearchCommandConfig,
-  ): Promise<void> {
-    const baseClass = this.getSearchCommandBaseClass(cmd.commandType);
-    const restRoot = appName.replace(/-/g, '_');
-
-    const script = `
-import import_declare_test  # noqa: F401
-
-import sys
-import os
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
-
-from splunklib.searchcommands import (
-    dispatch,
-    ${baseClass},
-    Configuration,
-    Option,
-    validators,
-)
-
-
-@Configuration()
-class ${this.toPascalCase(cmd.name)}Command(${baseClass}):
-    """
-    ${cmd.description}
-
-    ##Syntax
-
-    | ${cmd.name}${cmd.arguments.map(a => ` ${a.name}=<value>`).join('')}
-
-    ##Description
-
-    ${cmd.description}
-    """
-
-${cmd.arguments.map(arg => `    ${arg.name} = Option(
-        doc="${arg.description}",
-        require=${arg.required ? 'True' : 'False'},${arg.defaultValue ? `\n        default="${arg.defaultValue}",` : ''}
-    )`).join('\n\n')}
-
-    def ${this.getSearchCommandMethod(cmd.commandType)}(self, ${this.getSearchCommandMethodArgs(cmd.commandType)}):
-        """
-        Process ${cmd.commandType} search command.
-
-        ${this.getSearchCommandMethodDoc(cmd.commandType)}
-        """
-        # ───────────────────────────────────────────
-        # YOUR SEARCH COMMAND LOGIC HERE
-        # ───────────────────────────────────────────
-${this.getSearchCommandMethodBody(cmd.commandType)}
-
-
-dispatch(${this.toPascalCase(cmd.name)}Command, sys.argv, sys.stdin, sys.stdout, __name__)
-`.trimStart();
-
-    await fs.writeFile(path.join(binDir, `${cmd.name}.py`), script);
-  }
-
-  private async generateRequirements(addonDir: string): Promise<void> {
-    const requirements = `# Python dependencies for the add-on
-# These will be bundled into the package/lib directory during UCC build
-splunk-sdk>=1.7.0
-solnlib>=4.0.0
-sortedcontainers>=2.4.0
-debugpy>=1.8.0
-`;
-    await fs.writeFile(
-      path.join(addonDir, 'requirements.txt'),
-      requirements,
-    );
-  }
-
-  private async generateConfSpecs(
-    addonDir: string,
-    request: CreateAppRequest,
-  ): Promise<void> {
-    const readmeDir = path.join(addonDir, 'package/README');
-
-    // inputs.conf.spec
-    const components = request.components || {};
-    const inputs = components.modularInputs || [];
-
-    if (inputs.length > 0) {
-      let inputsSpec = '';
-      for (const input of inputs) {
-        inputsSpec += `[${input.name}://<name>]\n`;
-        for (const param of input.parameters) {
-          inputsSpec += `${param.name} = <${param.type}>\n`;
+      proc.stderr.on('data', (data: Buffer) => {
+        stderr += data.toString();
+        // Log stderr lines in real time for debugging
+        const lines = data.toString().split('\n').filter((l: string) => l.trim());
+        for (const line of lines) {
+          this.logger.debug(`[python] ${line}`);
         }
-        inputsSpec += '\n';
-      }
-      await fs.writeFile(path.join(readmeDir, 'inputs.conf.spec'), inputsSpec);
-    }
+      });
 
-    // Generate import_declare_test.py helper
-    const importDeclare = `
-import os
-import sys
-import re
+      proc.on('error', (err) => {
+        reject(new Error(`Failed to spawn Python: ${err.message}`));
+      });
 
-ta_name = "${request.appName.replace(/-/g, '_')}"
-ta_lib_name = "lib"
-pattern = re.compile(r"[\\\\/]etc[\\\\/]apps[\\\\/][^\\\\/]+[\\\\/]bin[\\\\/]?$")
-new_paths = [
-    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ta_lib_name),
-]
-for path in new_paths:
-    if path not in sys.path:
-        sys.path.insert(0, path)
-`.trimStart();
-
-    await fs.writeFile(
-      path.join(addonDir, 'package/bin/import_declare_test.py'),
-      importDeclare,
-    );
-  }
-
-  // ─── Build helpers ─────────────────────────────────────────────────
-
-  private async runUCCBuild(addonDir: string, appName: string): Promise<string> {
-    // In a production environment, this would shell out to:
-    //   ucc-gen build --source package --ta-version <version>
-    //
-    // For now, we simulate the build by copying the package structure
-    // into the output directory with the expected UCC output layout.
-
-    const outputDir = path.join(addonDir, 'output', appName);
-    const packageDir = path.join(addonDir, 'package');
-
-    await fs.copy(packageDir, outputDir);
-
-    // Install Python dependencies into output/lib
-    const libDir = path.join(outputDir, 'lib');
-    await fs.ensureDir(libDir);
-
-    return `UCC Build completed successfully.\nOutput: ${outputDir}\n`;
-  }
-
-  // ─── Utility methods ──────────────────────────────────────────────
-
-  private toPascalCase(str: string): string {
-    return str
-      .replace(/[-_](.)/g, (_, c) => c.toUpperCase())
-      .replace(/^(.)/, (_, c) => c.toUpperCase());
-  }
-
-  private getSearchCommandBaseClass(type: string): string {
-    const mapping: Record<string, string> = {
-      streaming: 'StreamingCommand',
-      generating: 'GeneratingCommand',
-      reporting: 'ReportingCommand',
-      eventing: 'EventingCommand',
-      dataset: 'DatasetCommand',
-    };
-    return mapping[type] || 'StreamingCommand';
-  }
-
-  private getSearchCommandMethod(type: string): string {
-    const mapping: Record<string, string> = {
-      streaming: 'stream',
-      generating: 'generate',
-      reporting: 'reduce',
-      eventing: 'transform',
-      dataset: 'stream',
-    };
-    return mapping[type] || 'stream';
-  }
-
-  private getSearchCommandMethodArgs(type: string): string {
-    if (type === 'generating') return '';
-    return 'records';
-  }
-
-  private getSearchCommandMethodDoc(type: string): string {
-    const docs: Record<string, string> = {
-      streaming: 'Process each event individually. Yield modified or new events.',
-      generating: 'Generate events from scratch. Yield new events.',
-      reporting: 'Aggregate events into summary results. Yield summary records.',
-      eventing: 'Transform events. Yield modified events.',
-      dataset: 'Process dataset records. Yield processed records.',
-    };
-    return docs[type] || '';
-  }
-
-  private getSearchCommandMethodBody(type: string): string {
-    if (type === 'generating') {
-      return `        yield {"_raw": "Generated event", "_time": __import__("time").time()}`;
-    }
-    return `        for record in records:
-            # Modify or filter records as needed
-            yield record`;
+      proc.on('close', (code) => {
+        resolve({
+          exitCode: code ?? 1,
+          stdout,
+          stderr,
+        });
+      });
+    });
   }
 }

@@ -3,6 +3,7 @@
 #
 # Extends the official Splunk Enterprise image with:
 # - debugpy for Python step-through debugging
+# - splunk-add-on-ucc-framework for native UCC builds inside the container
 # - crudini for conf file manipulation
 # - Custom entrypoint for pre-start configuration
 #
@@ -13,6 +14,7 @@ USER root
 # Install debugging and utility tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip \
+    python3-venv \
     crudini \
     curl \
     jq \
@@ -20,7 +22,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install debugpy for DAP-based Python debugging
-RUN pip3 install --no-cache-dir debugpy>=1.8.0
+# and the UCC framework so `ucc-gen build` runs natively inside containers
+RUN pip3 install --no-cache-dir \
+    debugpy>=1.8.0 \
+    splunk-add-on-ucc-framework>=5.35.0
 
 # Create addon workspace directory
 RUN mkdir -p /opt/splunk/addon-workspace && \

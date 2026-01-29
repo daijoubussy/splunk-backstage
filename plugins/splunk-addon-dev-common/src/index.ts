@@ -34,6 +34,12 @@ export type {
   GitCommitRequest,
   GitPushRequest,
   GitPullRequest,
+  UCCInitResult,
+  UCCValidateResult,
+  UCCPackageResult,
+  UCCValidateRequest,
+  UCCPackageRequest,
+  UCCStatus,
 } from './types';
 
 export type { SplunkAddonDevApi } from './api';

@@ -3,6 +3,7 @@ import { Logger } from 'winston';
 import type { SplunkInstanceService } from './services/SplunkInstanceService';
 import type { DebugService } from './services/DebugService';
 import type { GitHubService } from './services/GitHubService';
+import type { UCCService } from './services/UCCService';
 import type {
   CreateAppRequest,
   ContainerActionRequest,
@@ -17,6 +18,7 @@ import type {
 
 export interface RouterOptions {
   instanceService: SplunkInstanceService;
+  uccService: UCCService;
   debugService: DebugService;
   githubService: GitHubService;
   logger: Logger;
@@ -49,9 +51,13 @@ export interface RouterOptions {
  *   POST   /apps/:id/git/commit - Commit changes
  *   POST   /apps/:id/git/push   - Push to remote
  *   POST   /apps/:id/git/pull   - Pull from remote
+ *   POST   /apps/:id/ucc/validate  - Validate globalConfig.json
+ *   POST   /apps/:id/ucc/package   - Create distributable .tar.gz/.spl
+ *   GET    /ucc/status              - Check UCC framework installation
+ *   POST   /ucc/install             - Install/upgrade UCC framework
  */
 export function createRouter(options: RouterOptions): Router {
-  const { instanceService, debugService, githubService, logger } = options;
+  const { instanceService, uccService, debugService, githubService, logger } = options;
   const router = Router();
 
   // ─── Middleware ──────────────────────────────────────────────────
@@ -346,6 +352,70 @@ export function createRouter(options: RouterOptions): Router {
       res.status(204).end();
     } catch (err: any) {
       res.status(400).json({ error: err.message });
+    }
+  });
+
+  // ─── UCC Framework ───────────────────────────────────────────
+
+  /**
+   * Validate an app's globalConfig.json against the UCC schema.
+   * Uses the Python wrapper which can call the framework's own validator
+   * if installed, or falls back to structural validation.
+   */
+  router.post('/apps/:id/ucc/validate', async (req, res) => {
+    try {
+      const app = await instanceService.getApp(req.params.id);
+      const result = await uccService.validateConfig(app);
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  /**
+   * Package a built add-on into a distributable .tar.gz / .spl archive.
+   */
+  router.post('/apps/:id/ucc/package', async (req, res) => {
+    try {
+      const app = await instanceService.getApp(req.params.id);
+      const result = await uccService.packageAddon(app, req.body.outputPath);
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  /**
+   * Check whether the UCC framework Python package is installed.
+   */
+  router.get('/ucc/status', async (_req, res) => {
+    try {
+      const version = await uccService.ensureUCCInstalled(false);
+      res.json({
+        installed: version !== null,
+        version: version || undefined,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  /**
+   * Install or upgrade the UCC framework Python package.
+   */
+  router.post('/ucc/install', async (_req, res) => {
+    try {
+      const version = await uccService.ensureUCCInstalled(true);
+      if (version) {
+        res.json({ installed: true, version });
+      } else {
+        res.status(500).json({
+          error: 'Failed to install UCC framework',
+          installed: false,
+        });
+      }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
   });
 

@@ -242,6 +242,74 @@ export interface BuildResponse {
   packagePath?: string;
   errors?: string[];
   warnings?: string[];
+  /**
+   * Which build strategy was used:
+   *   - "framework_import": Direct import of splunk_add_on_ucc_framework.build
+   *   - "framework_main": Called ucc_main() via sys.argv
+   *   - "cli": Invoked `ucc-gen build` as a subprocess
+   *   - "manual_fallback": Copied package/ and pip-installed deps (no UCC framework)
+   */
+  buildMethod?: string;
+}
+
+// ─── UCC-specific result types ──────────────────────────────────────────────
+
+/**
+ * Result returned by the Python-side `ucc_wrapper.py init` command.
+ */
+export interface UCCInitResult {
+  success: boolean;
+  addonDir?: string;
+  message?: string;
+  files?: string[];
+  error?: string;
+  details?: string;
+}
+
+/**
+ * Result of validating a globalConfig.json against the UCC schema.
+ */
+export interface UCCValidateResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  configPath: string;
+  meta?: Record<string, string>;
+}
+
+/**
+ * Result of packaging a built add-on into a distributable archive.
+ */
+export interface UCCPackageResult {
+  success: boolean;
+  packagePath?: string;
+  appName?: string;
+  sizeMb?: number;
+  error?: string;
+}
+
+/**
+ * Request to validate an add-on's globalConfig.json.
+ */
+export interface UCCValidateRequest {
+  appId: string;
+}
+
+/**
+ * Request to package a built add-on into a distributable archive.
+ */
+export interface UCCPackageRequest {
+  appId: string;
+  outputPath?: string;
+}
+
+/**
+ * Status of the UCC framework installation on the host.
+ */
+export interface UCCStatus {
+  installed: boolean;
+  version?: string;
+  pythonBinary: string;
 }
 
 // ─── File system / editor types ──────────────────────────────────────────────

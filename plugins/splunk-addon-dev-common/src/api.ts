@@ -18,6 +18,9 @@ import type {
   GitCommitRequest,
   GitPushRequest,
   GitPullRequest,
+  UCCValidateResult,
+  UCCPackageResult,
+  UCCStatus,
 } from './types';
 
 /**
@@ -59,6 +62,16 @@ export interface SplunkAddonDevApi {
   gitCommit(request: GitCommitRequest): Promise<void>;
   gitPush(request: GitPushRequest): Promise<void>;
   gitPull(request: GitPullRequest): Promise<void>;
+
+  // ─── UCC Framework ───────────────────────────────────────────────
+  /** Validate an app's globalConfig.json against the UCC schema */
+  validateConfig(appId: string): Promise<UCCValidateResult>;
+  /** Package a built add-on into a distributable .tar.gz/.spl archive */
+  packageAddon(appId: string, outputPath?: string): Promise<UCCPackageResult>;
+  /** Check whether the UCC framework is installed */
+  getUCCStatus(): Promise<UCCStatus>;
+  /** Install or upgrade the UCC framework */
+  installUCC(): Promise<UCCStatus>;
 }
 
 /**

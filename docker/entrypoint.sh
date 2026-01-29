@@ -74,6 +74,14 @@ done
 # Configure Python path to include debugpy and addon libraries
 export PYTHONPATH="${SPLUNK_HOME}/addon-workspace/package/lib:${PYTHONPATH:-}"
 
+# Verify UCC framework availability for in-container builds
+if command -v ucc-gen &>/dev/null; then
+    UCC_VERSION=$(ucc-gen --version 2>/dev/null || echo "unknown")
+    echo "[addon-dev] UCC framework available: ${UCC_VERSION}"
+else
+    echo "[addon-dev] WARNING: ucc-gen not found in PATH — in-container builds will use fallback"
+fi
+
 # Enable HEC if requested
 if [ "${SPLUNK_HEC_ENABLE:-false}" = "true" ]; then
     echo "[addon-dev] Enabling HTTP Event Collector"

@@ -19,6 +19,9 @@ import type {
   GitCommitRequest,
   GitPushRequest,
   GitPullRequest,
+  UCCValidateResult,
+  UCCPackageResult,
+  UCCStatus,
 } from '@splunk-backstage/plugin-splunk-addon-dev-common';
 
 /**
@@ -257,5 +260,31 @@ export class SplunkAddonClient implements SplunkAddonDevApi {
       method: 'POST',
       body: JSON.stringify({ branch: request.branch }),
     });
+  }
+
+  // ─── UCC Framework ───────────────────────────────────────────
+
+  async validateConfig(appId: string): Promise<UCCValidateResult> {
+    return this.request(`/apps/${appId}/ucc/validate`, {
+      method: 'POST',
+    });
+  }
+
+  async packageAddon(
+    appId: string,
+    outputPath?: string,
+  ): Promise<UCCPackageResult> {
+    return this.request(`/apps/${appId}/ucc/package`, {
+      method: 'POST',
+      body: JSON.stringify({ outputPath }),
+    });
+  }
+
+  async getUCCStatus(): Promise<UCCStatus> {
+    return this.request('/ucc/status');
+  }
+
+  async installUCC(): Promise<UCCStatus> {
+    return this.request('/ucc/install', { method: 'POST' });
   }
 }

@@ -113,8 +113,20 @@ export const splunkAddonDevPlugin = createBackendPlugin({
 
         // ─── Register routes ────────────────────────────────────────
 
+        // Check UCC framework status on startup
+        const uccInstalled = await uccService.ensureUCCInstalled(false);
+        if (uccInstalled) {
+          logger.info(`UCC framework v${uccInstalled} available — native builds enabled`);
+        } else {
+          logger.warn(
+            'UCC framework not installed — builds will use manual fallback. ' +
+            'Install via POST /ucc/install or: pip install splunk-add-on-ucc-framework',
+          );
+        }
+
         const router = createRouter({
           instanceService,
+          uccService,
           debugService,
           githubService,
           logger: winstonLogger,
