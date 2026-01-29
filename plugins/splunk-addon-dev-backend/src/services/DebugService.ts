@@ -6,7 +6,6 @@ import type {
   DebugStartRequest,
   DebugControlRequest,
   DebugEvent,
-  StackFrame,
   Breakpoint,
 } from '@splunk-backstage/plugin-splunk-addon-dev-common';
 import type { DockerService } from './DockerService';
@@ -409,7 +408,7 @@ export class DebugService {
   private async sendDAPRequest(
     connection: DebugConnection,
     command: string,
-    args: Record<string, any>,
+    _args: Record<string, any>,
   ): Promise<any> {
     // In production, this would send a proper DAP message over the TCP connection.
     // The message format is:

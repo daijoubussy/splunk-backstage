@@ -294,7 +294,7 @@ export const TemplateGallery = () => {
           Create from Template: {dialog.template?.name}
         </DialogTitle>
         <DialogContent>
-          <Box display="flex" flexDirection="column" gap={2} pt={1}>
+          <Box display="flex" flexDirection="column" style={{ gap: 16, paddingTop: 8 }}>
             <TextField
               label="App Name"
               value={dialog.appName}
@@ -310,7 +310,6 @@ export const TemplateGallery = () => {
               helperText="Human-readable name"
               fullWidth
               required
-              style={{ marginTop: 16 }}
             />
             <TextField
               label="Author"
@@ -318,7 +317,6 @@ export const TemplateGallery = () => {
               onChange={(e) => setDialog(prev => ({ ...prev, author: e.target.value }))}
               helperText="Your name or organization"
               fullWidth
-              style={{ marginTop: 16 }}
             />
             <FormControlLabel
               control={
@@ -328,7 +326,6 @@ export const TemplateGallery = () => {
                 />
               }
               label="Enable Docker-in-Docker (for testing containerized services)"
-              style={{ marginTop: 8 }}
             />
           </Box>
         </DialogContent>

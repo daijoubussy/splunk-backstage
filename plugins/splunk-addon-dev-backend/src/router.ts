@@ -9,7 +9,6 @@ import type {
   CreateAppRequest,
   ContainerActionRequest,
   BuildRequest,
-  FileSaveRequest,
   DebugStartRequest,
   DebugControlRequest,
   GitCommitRequest,
@@ -183,7 +182,7 @@ export function createRouter(options: RouterOptions): Router {
 
   router.get('/apps/:id/files/*', async (req, res) => {
     try {
-      const filePath = req.params[0];
+      const filePath = (req.params as Record<string, string>)[0];
       const content = await instanceService.getFileContent(req.params.id, filePath);
       res.json(content);
     } catch (err: any) {
@@ -193,7 +192,7 @@ export function createRouter(options: RouterOptions): Router {
 
   router.put('/apps/:id/files/*', async (req, res) => {
     try {
-      const filePath = req.params[0];
+      const filePath = (req.params as Record<string, string>)[0];
       await instanceService.saveFile(req.params.id, filePath, req.body.content);
       res.status(204).end();
     } catch (err: any) {
@@ -203,7 +202,7 @@ export function createRouter(options: RouterOptions): Router {
 
   router.post('/apps/:id/files/*', async (req, res) => {
     try {
-      const filePath = req.params[0];
+      const filePath = (req.params as Record<string, string>)[0];
       await instanceService.createFile(req.params.id, filePath, req.body.content);
       res.status(201).end();
     } catch (err: any) {
@@ -213,7 +212,7 @@ export function createRouter(options: RouterOptions): Router {
 
   router.delete('/apps/:id/files/*', async (req, res) => {
     try {
-      const filePath = req.params[0];
+      const filePath = (req.params as Record<string, string>)[0];
       await instanceService.deleteFile(req.params.id, filePath);
       res.status(204).end();
     } catch (err: any) {

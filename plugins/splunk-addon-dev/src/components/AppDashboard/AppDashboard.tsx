@@ -209,7 +209,7 @@ export const AppDashboard = () => {
 
               <Divider style={{ margin: '16px 0' }} />
 
-              <Box display="flex" gap={1} flexWrap="wrap">
+              <Box display="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
                 {isRunning ? (
                   <>
                     <Button

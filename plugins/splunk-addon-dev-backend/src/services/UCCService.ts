@@ -52,7 +52,6 @@ export class UCCService {
   private logger: Logger;
   private workspacePath: string;
   private uccVersion: string;
-  private pythonVersion: string;
   private pythonBinary: string;
   private wrapperScript: string;
 
@@ -65,7 +64,7 @@ export class UCCService {
   }) {
     this.workspacePath = options.workspacePath;
     this.uccVersion = options.uccVersion;
-    this.pythonVersion = options.pythonVersion;
+    // pythonVersion is accepted for API compatibility but not currently used
     this.pythonBinary = options.pythonBinary || 'python3';
     this.logger = options.logger;
     this.wrapperScript = path.resolve(__dirname, '../../../../scripts/ucc_wrapper.py');
@@ -125,7 +124,7 @@ export class UCCService {
    * The result includes which method was used, so the frontend can show
    * appropriate messaging about the build quality.
    */
-  async buildAddon(app: SplunkAddonApp, request: BuildRequest): Promise<BuildResponse> {
+  async buildAddon(app: SplunkAddonApp, _request: BuildRequest): Promise<BuildResponse> {
     const addonDir = app.workspacePath;
     const sourceDir = path.join(addonDir, 'package');
     const outputDir = path.join(addonDir, 'output');

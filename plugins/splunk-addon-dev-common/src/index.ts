@@ -40,6 +40,9 @@ export type {
   UCCValidateRequest,
   UCCPackageRequest,
   UCCStatus,
+  TemplateCategory,
+  AppTemplate,
+  CreateFromTemplateRequest,
 } from './types';
 
 export type { SplunkAddonDevApi } from './api';

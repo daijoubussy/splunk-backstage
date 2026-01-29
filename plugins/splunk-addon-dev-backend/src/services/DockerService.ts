@@ -6,7 +6,6 @@ import type {
   ContainerStatusResponse,
   ContainerResources,
   PreInstalledAddon,
-  SplunkSystemSetting,
 } from '@splunk-backstage/plugin-splunk-addon-dev-common';
 
 export interface DockerServiceOptions {
@@ -359,7 +358,7 @@ export class DockerService {
 
   private async injectStartupScript(
     container: Dockerode.Container,
-    commands: string[],
+    _commands: string[],
   ): Promise<void> {
     // We'll handle startup scripts via environment instead
     // The actual execution happens via the entrypoint.sh in the Docker image

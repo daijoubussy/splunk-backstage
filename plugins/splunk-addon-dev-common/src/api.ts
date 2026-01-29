@@ -21,6 +21,8 @@ import type {
   UCCValidateResult,
   UCCPackageResult,
   UCCStatus,
+  AppTemplate,
+  TemplateCategory,
 } from './types';
 
 /**
@@ -72,6 +74,14 @@ export interface SplunkAddonDevApi {
   getUCCStatus(): Promise<UCCStatus>;
   /** Install or upgrade the UCC framework */
   installUCC(): Promise<UCCStatus>;
+
+  // ─── Templates ──────────────────────────────────────────────────
+  /** List available templates, optionally filtered by category */
+  listTemplates(category?: TemplateCategory): Promise<AppTemplate[]>;
+  /** Get a specific template by ID */
+  getTemplate(templateId: string): Promise<AppTemplate>;
+  /** Create an app from a template with optional overrides */
+  createFromTemplate(templateId: string, overrides: Partial<CreateAppRequest>): Promise<CreateAppResponse>;
 }
 
 /**
