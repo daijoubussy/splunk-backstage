@@ -1,0 +1,75 @@
+#
+# Dockerfile for Splunk Add-on Dev Studio with Docker-in-Docker (DinD) support.
+#
+# This image extends the standard Splunk Enterprise image with:
+# - Docker CLI and daemon for nested container operations
+# - debugpy for Python step-through debugging
+# - splunk-add-on-ucc-framework for native UCC builds
+# - crudini for conf file manipulation
+# - Supervisor for managing multiple services (Splunk + Docker daemon)
+#
+# Use Cases:
+# - Testing add-ons that interact with containerized services
+# - Running integration tests against ephemeral Docker containers
+# - Developing add-ons for container orchestration platforms
+#
+FROM splunk/splunk:latest
+
+USER root
+
+# Install Docker and dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    apt-transport-https \
+    ca-certificates \
+    curl \
+    gnupg \
+    lsb-release \
+    iptables \
+    supervisor \
+    python3-pip \
+    python3-venv \
+    crudini \
+    jq \
+    vim \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Add Docker's official GPG key and repository
+RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg && \
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu \
+    $(lsb_release -cs) stable" > /etc/apt/sources.list.d/docker.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin && \
+    rm -rf /var/lib/apt/lists/*
+
+# Install Python packages for development
+RUN pip3 install --no-cache-dir \
+    debugpy>=1.8.0 \
+    splunk-add-on-ucc-framework>=5.35.0 \
+    pytest>=7.0.0 \
+    pytest-splunk-addon>=5.0.0
+
+# Create required directories
+RUN mkdir -p /opt/splunk/addon-workspace \
+    /var/run/docker \
+    /var/log/supervisor && \
+    chown -R splunk:splunk /opt/splunk/addon-workspace
+
+# Copy supervisor configuration for managing Splunk + Docker
+COPY supervisor/supervisord.conf /etc/supervisor/supervisord.conf
+COPY supervisor/splunk.conf /etc/supervisor/conf.d/splunk.conf
+COPY supervisor/docker.conf /etc/supervisor/conf.d/docker.conf
+
+# Copy custom entrypoint
+COPY entrypoint-dind.sh /sbin/addon-entrypoint.sh
+RUN chmod +x /sbin/addon-entrypoint.sh
+
+# Add splunk user to docker group for socket access
+RUN usermod -aG docker splunk
+
+# Expose standard Splunk ports + debugpy port + Docker API (optional)
+EXPOSE 8000 8089 8088 8191 5678 2375
+
+# Use our custom entrypoint
+ENTRYPOINT ["/sbin/addon-entrypoint.sh"]
+CMD ["start"]

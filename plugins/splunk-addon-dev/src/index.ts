@@ -6,4 +6,5 @@ export {
   appEditorRouteRef,
   appDebugRouteRef,
   createAppRouteRef,
+  templateGalleryRouteRef,
 } from './routes';

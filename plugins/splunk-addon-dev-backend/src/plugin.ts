@@ -8,6 +8,7 @@ import { UCCService } from './services/UCCService';
 import { GitHubService } from './services/GitHubService';
 import { DebugService } from './services/DebugService';
 import { SplunkInstanceService } from './services/SplunkInstanceService';
+import { TemplateService } from './services/TemplateService';
 
 /**
  * Backstage backend plugin for the Splunk Add-on Dev Studio.
@@ -36,6 +37,7 @@ export const splunkAddonDevPlugin = createBackendPlugin({
 
         const dockerConfig = {
           image: pluginConfig?.getOptionalString('docker.image') ?? 'splunk/splunk:latest',
+          dindImage: pluginConfig?.getOptionalString('docker.dindImage') ?? 'splunk-addon-dev/dind-splunk:latest',
           network: pluginConfig?.getOptionalString('docker.network') ?? 'splunk-addon-dev',
           maxInstances: pluginConfig?.getOptionalNumber('docker.maxInstances') ?? 10,
           memoryLimit: pluginConfig?.getOptionalString('docker.resources.memoryLimit') ?? '2g',
@@ -43,6 +45,7 @@ export const splunkAddonDevPlugin = createBackendPlugin({
           webPortStart: pluginConfig?.getOptionalNumber('docker.webPortStart') ?? 8100,
           mgmtPortStart: pluginConfig?.getOptionalNumber('docker.mgmtPortStart') ?? 8190,
           hecPortStart: pluginConfig?.getOptionalNumber('docker.hecPortStart') ?? 8290,
+          dockerApiPortStart: pluginConfig?.getOptionalNumber('docker.dockerApiPortStart') ?? 2375,
           defaultPassword: pluginConfig?.getOptionalString('docker.defaultAdminPassword') ?? 'changeme123',
         };
 
@@ -64,12 +67,14 @@ export const splunkAddonDevPlugin = createBackendPlugin({
 
         const dockerService = new DockerService({
           image: dockerConfig.image,
+          dindImage: dockerConfig.dindImage,
           network: dockerConfig.network,
           maxInstances: dockerConfig.maxInstances,
           defaultResources: {
             memoryLimit: dockerConfig.memoryLimit,
             cpuLimit: dockerConfig.cpuLimit,
           },
+          dockerApiPortStart: dockerConfig.dockerApiPortStart,
           logger: winstonLogger,
         });
 
@@ -108,6 +113,10 @@ export const splunkAddonDevPlugin = createBackendPlugin({
           logger: winstonLogger,
         });
 
+        const templateService = new TemplateService({
+          logger: winstonLogger,
+        });
+
         // Initialize service (load persisted state)
         await instanceService.initialize();
 
@@ -129,6 +138,7 @@ export const splunkAddonDevPlugin = createBackendPlugin({
           uccService,
           debugService,
           githubService,
+          templateService,
           logger: winstonLogger,
         });
 

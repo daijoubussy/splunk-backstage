@@ -73,6 +73,12 @@ export interface ContainerConfig {
   environment: Record<string, string>;
   /** Additional volume mounts */
   extraMounts: VolumeMount[];
+  /** Enable Docker-in-Docker support for nested containers */
+  enableDinD?: boolean;
+  /** Exposed Docker API port (when DinD is enabled) */
+  dockerApiPort?: number;
+  /** Run container in privileged mode (required for DinD) */
+  privileged?: boolean;
 }
 
 /**
@@ -448,4 +454,43 @@ export interface GitPushRequest {
 export interface GitPullRequest {
   appId: string;
   branch?: string;
+}
+
+// ─── Template types ─────────────────────────────────────────────────────────
+
+/**
+ * Category for app templates.
+ */
+export type TemplateCategory = 'data-collection' | 'alerting' | 'enrichment' | 'visualization' | 'infrastructure';
+
+/**
+ * A predefined template for quickly scaffolding common Splunk add-on types.
+ */
+export interface AppTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: TemplateCategory;
+  icon?: string;
+  defaults: {
+    components: {
+      modularInputs: ModularInputConfig[];
+      alertActions: AlertActionConfig[];
+      searchCommands: SearchCommandConfig[];
+    };
+    containerConfig?: {
+      memoryLimit?: string;
+      cpuLimit?: string;
+      enableDinD?: boolean;
+    };
+    pythonDependencies?: string[];
+  };
+}
+
+/**
+ * Request to create an app from a template.
+ */
+export interface CreateFromTemplateRequest {
+  templateId: string;
+  overrides: Partial<CreateAppRequest>;
 }

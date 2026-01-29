@@ -27,3 +27,9 @@ export const createAppRouteRef = createSubRouteRef({
   parent: rootRouteRef,
   path: '/create',
 });
+
+export const templateGalleryRouteRef = createSubRouteRef({
+  id: 'splunk-addon-dev-templates',
+  parent: rootRouteRef,
+  path: '/templates',
+});

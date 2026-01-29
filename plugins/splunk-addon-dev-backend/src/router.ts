@@ -4,6 +4,7 @@ import type { SplunkInstanceService } from './services/SplunkInstanceService';
 import type { DebugService } from './services/DebugService';
 import type { GitHubService } from './services/GitHubService';
 import type { UCCService } from './services/UCCService';
+import type { TemplateService } from './services/TemplateService';
 import type {
   CreateAppRequest,
   ContainerActionRequest,
@@ -14,6 +15,8 @@ import type {
   GitCommitRequest,
   GitPushRequest,
   GitPullRequest,
+  CreateFromTemplateRequest,
+  TemplateCategory,
 } from '@splunk-backstage/plugin-splunk-addon-dev-common';
 
 export interface RouterOptions {
@@ -21,6 +24,7 @@ export interface RouterOptions {
   uccService: UCCService;
   debugService: DebugService;
   githubService: GitHubService;
+  templateService: TemplateService;
   logger: Logger;
 }
 
@@ -57,7 +61,7 @@ export interface RouterOptions {
  *   POST   /ucc/install             - Install/upgrade UCC framework
  */
 export function createRouter(options: RouterOptions): Router {
-  const { instanceService, uccService, debugService, githubService, logger } = options;
+  const { instanceService, uccService, debugService, githubService, templateService, logger } = options;
   const router = Router();
 
   // ─── Middleware ──────────────────────────────────────────────────
@@ -416,6 +420,115 @@ export function createRouter(options: RouterOptions): Router {
       }
     } catch (err: any) {
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ─── Templates ───────────────────────────────────────────────
+
+  /**
+   * List all available templates, optionally filtered by category.
+   */
+  router.get('/templates', (_req, res) => {
+    try {
+      const category = _req.query.category as TemplateCategory | undefined;
+      const templates = category
+        ? templateService.getTemplatesByCategory(category)
+        : templateService.listTemplates();
+      res.json(templates);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  /**
+   * Get a specific template by ID.
+   */
+  router.get('/templates/:id', (req, res) => {
+    try {
+      const template = templateService.getTemplate(req.params.id);
+      if (!template) {
+        res.status(404).json({ error: 'Template not found' });
+        return;
+      }
+      res.json(template);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  /**
+   * Create a new app from a template.
+   */
+  router.post('/templates/:id/create', async (req, res) => {
+    try {
+      const request: CreateFromTemplateRequest = {
+        templateId: req.params.id,
+        overrides: req.body,
+      };
+      const createRequest = templateService.applyTemplate(
+        request.templateId,
+        request.overrides,
+      );
+      const result = await instanceService.createApp(createRequest);
+      res.status(201).json(result);
+    } catch (err: any) {
+      logger.error(`Failed to create app from template: ${err.message}`);
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  // ─── Real-time Log Streaming ────────────────────────────────────
+
+  /**
+   * Server-Sent Events (SSE) endpoint for real-time container logs.
+   * The frontend connects to this for live log streaming.
+   */
+  router.get('/apps/:id/logs/stream', async (req, res) => {
+    const appId = req.params.id;
+
+    try {
+      const app = await instanceService.getApp(appId);
+      if (!app.containerId) {
+        res.status(400).json({ error: 'Container not running' });
+        return;
+      }
+
+      // Set up SSE headers
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+
+      // Send initial message
+      res.write(`data: ${JSON.stringify({ type: 'connected', appId })}\n\n`);
+
+      // Stream logs using polling (every 2 seconds)
+      let lastLineCount = 0;
+      const pollInterval = setInterval(async () => {
+        try {
+          const logs = await instanceService.getContainerLogs(appId, 100);
+          if (logs.length > lastLineCount) {
+            const newLines = logs.slice(lastLineCount);
+            for (const line of newLines) {
+              res.write(`data: ${JSON.stringify({ type: 'log', line })}\n\n`);
+            }
+            lastLineCount = logs.length;
+          }
+        } catch {
+          // Container may have stopped
+          res.write(`data: ${JSON.stringify({ type: 'error', message: 'Container stopped' })}\n\n`);
+          clearInterval(pollInterval);
+        }
+      }, 2000);
+
+      // Clean up on client disconnect
+      req.on('close', () => {
+        clearInterval(pollInterval);
+      });
+    } catch (err: any) {
+      res.status(404).json({ error: err.message });
     }
   });
 

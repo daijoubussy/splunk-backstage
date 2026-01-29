@@ -22,6 +22,8 @@ import type {
   UCCValidateResult,
   UCCPackageResult,
   UCCStatus,
+  AppTemplate,
+  TemplateCategory,
 } from '@splunk-backstage/plugin-splunk-addon-dev-common';
 
 /**
@@ -286,5 +288,70 @@ export class SplunkAddonClient implements SplunkAddonDevApi {
 
   async installUCC(): Promise<UCCStatus> {
     return this.request('/ucc/install', { method: 'POST' });
+  }
+
+  // ─── Templates ────────────────────────────────────────────────
+
+  async listTemplates(category?: TemplateCategory): Promise<AppTemplate[]> {
+    const params = category ? `?category=${category}` : '';
+    return this.request(`/templates${params}`);
+  }
+
+  async getTemplate(templateId: string): Promise<AppTemplate> {
+    return this.request(`/templates/${templateId}`);
+  }
+
+  async createFromTemplate(
+    templateId: string,
+    overrides: Partial<CreateAppRequest>,
+  ): Promise<CreateAppResponse> {
+    return this.request(`/templates/${templateId}/create`, {
+      method: 'POST',
+      body: JSON.stringify(overrides),
+    });
+  }
+
+  // ─── Real-time Log Streaming ──────────────────────────────────
+
+  /**
+   * Subscribe to container logs via Server-Sent Events.
+   * Returns an unsubscribe function.
+   */
+  onLogStream(
+    appId: string,
+    callback: (log: string) => void,
+    onError?: (error: string) => void,
+  ): () => void {
+    let eventSource: EventSource | null = null;
+
+    this.baseUrl().then(base => {
+      const url = `${base}/apps/${appId}/logs/stream`;
+      eventSource = new EventSource(url);
+
+      eventSource.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === 'log') {
+            callback(data.line);
+          } else if (data.type === 'error' && onError) {
+            onError(data.message);
+          }
+        } catch {
+          // Ignore malformed events
+        }
+      };
+
+      eventSource.onerror = () => {
+        if (onError) {
+          onError('Connection lost');
+        }
+      };
+    });
+
+    return () => {
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
   }
 }

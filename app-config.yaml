@@ -14,8 +14,10 @@ backend:
 splunkAddonDev:
   # Docker settings for Splunk Enterprise instances
   docker:
-    # Splunk Enterprise image to use
+    # Standard Splunk Enterprise image
     image: splunk/splunk:latest
+    # Docker-in-Docker enabled Splunk image (for testing containerized services)
+    dindImage: splunk-addon-dev/dind-splunk:latest
     # Network for inter-container communication
     network: splunk-addon-dev
     # Base port range for Splunk web (each instance gets a unique port)
@@ -23,7 +25,9 @@ splunkAddonDev:
     # Base port range for Splunk management port
     mgmtPortStart: 8190
     # Base port range for HEC (HTTP Event Collector)
-    hecPortStart: 8190
+    hecPortStart: 8290
+    # Base port range for Docker API (when DinD is enabled)
+    dockerApiPortStart: 2375
     # Default admin password (override per-instance)
     defaultAdminPassword: ${SPLUNK_DEFAULT_PASSWORD}
     # Maximum number of concurrent instances
@@ -32,6 +36,10 @@ splunkAddonDev:
     resources:
       memoryLimit: "2g"
       cpuLimit: "2.0"
+    # DinD resource limits (higher due to nested containers)
+    dindResources:
+      memoryLimit: "4g"
+      cpuLimit: "4.0"
 
   # Workspace directory where add-on projects are stored
   workspacePath: /var/splunk-addon-dev/workspace

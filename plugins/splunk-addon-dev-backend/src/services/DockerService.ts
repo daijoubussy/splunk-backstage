@@ -11,11 +11,16 @@ import type {
 
 export interface DockerServiceOptions {
   image: string;
+  dindImage: string;
   network: string;
   maxInstances: number;
   defaultResources: { memoryLimit: string; cpuLimit: string };
+  dockerApiPortStart: number;
   logger: Logger;
 }
+
+// Track allocated Docker API ports for DinD containers
+let dockerApiPortCounter = 0;
 
 /**
  * Manages Docker containers running Splunk Enterprise instances.
@@ -31,6 +36,7 @@ export class DockerService {
     this.docker = new Dockerode();
     this.logger = options.logger;
     this.options = options;
+    dockerApiPortCounter = options.dockerApiPortStart;
   }
 
   /**
@@ -65,20 +71,49 @@ export class DockerService {
 
     const config = app.containerConfig;
     const containerName = `splunk-addon-${app.appName}`;
+    const enableDinD = config.enableDinD ?? false;
 
     // Build environment variables for Splunk container
     const env = this.buildEnvironment(app, config);
 
     // Build volume mounts: mount the add-on workspace into the Splunk apps dir
-    const binds = this.buildBindMounts(app, config);
+    const binds = this.buildBindMounts(app, config, enableDinD);
 
     // Build the startup script commands for pre-configuration
     const startupCommands = this.buildStartupCommands(config);
 
-    this.logger.info(`Creating container ${containerName} for app ${app.appName}`);
+    // Determine which image to use (DinD or standard)
+    const image = enableDinD
+      ? this.options.dindImage
+      : (config.splunkImage || this.options.image);
+
+    this.logger.info(`Creating container ${containerName} for app ${app.appName} (DinD: ${enableDinD})`);
+
+    // Build port bindings
+    const exposedPorts: Record<string, object> = {
+      '8000/tcp': {},
+      '8089/tcp': {},
+      '8088/tcp': {},
+      '5678/tcp': {}, // debugpy
+    };
+
+    const portBindings: Record<string, { HostPort: string }[]> = {
+      '8000/tcp': [{ HostPort: String(config.webPort) }],
+      '8089/tcp': [{ HostPort: String(config.mgmtPort) }],
+      '8088/tcp': [{ HostPort: String(config.hecPort) }],
+      '5678/tcp': [{ HostPort: String(config.webPort + 1000) }],
+    };
+
+    // Add Docker API port for DinD containers
+    let dockerApiPort: number | undefined;
+    if (enableDinD) {
+      dockerApiPort = config.dockerApiPort || dockerApiPortCounter++;
+      exposedPorts['2375/tcp'] = {};
+      portBindings['2375/tcp'] = [{ HostPort: String(dockerApiPort) }];
+    }
 
     const container = await this.docker.createContainer({
-      Image: config.splunkImage || this.options.image,
+      Image: image,
       name: containerName,
       Hostname: app.appName,
       Env: env,
@@ -86,25 +121,21 @@ export class DockerService {
         'splunk-addon-dev': 'true',
         'splunk-addon-dev.app-id': app.id,
         'splunk-addon-dev.app-name': app.appName,
+        'splunk-addon-dev.dind': String(enableDinD),
+        ...(dockerApiPort ? { 'splunk-addon-dev.docker-api-port': String(dockerApiPort) } : {}),
       },
-      ExposedPorts: {
-        '8000/tcp': {},
-        '8089/tcp': {},
-        '8088/tcp': {},
-        '5678/tcp': {}, // debugpy
-      },
+      ExposedPorts: exposedPorts,
       HostConfig: {
         Binds: binds,
-        PortBindings: {
-          '8000/tcp': [{ HostPort: String(config.webPort) }],
-          '8089/tcp': [{ HostPort: String(config.mgmtPort) }],
-          '8088/tcp': [{ HostPort: String(config.hecPort) }],
-          '5678/tcp': [{ HostPort: String(config.webPort + 1000) }],
-        },
+        PortBindings: portBindings,
         Memory: this.parseMemoryLimit(config.memoryLimit),
         NanoCpus: Math.floor(parseFloat(config.cpuLimit) * 1e9),
         NetworkMode: this.options.network,
         RestartPolicy: { Name: 'unless-stopped' },
+        // DinD requires privileged mode to run Docker daemon inside container
+        Privileged: enableDinD ? (config.privileged ?? true) : false,
+        // Security options for DinD
+        SecurityOpt: enableDinD ? ['seccomp=unconfined'] : undefined,
       },
     });
 
@@ -275,7 +306,7 @@ export class DockerService {
     return env;
   }
 
-  private buildBindMounts(app: SplunkAddonApp, config: ContainerConfig): string[] {
+  private buildBindMounts(app: SplunkAddonApp, config: ContainerConfig, enableDinD: boolean = false): string[] {
     const binds: string[] = [
       // Mount the add-on workspace directly into Splunk's app directory
       `${app.workspacePath}/output/${app.appName}:/opt/splunk/etc/apps/${app.appName}`,
@@ -287,6 +318,12 @@ export class DockerService {
     for (const mount of config.extraMounts) {
       const mode = mount.readOnly ? 'ro' : 'rw';
       binds.push(`${mount.hostPath}:${mount.containerPath}:${mode}`);
+    }
+
+    // For DinD, we need to mount tmpfs for /var/lib/docker (handled by Docker daemon)
+    // and ensure the workspace has the DinD-specific scripts available
+    if (enableDinD) {
+      this.logger.info('DinD mode: Container will run with Docker daemon inside');
     }
 
     return binds;

@@ -28,6 +28,7 @@ import {
   Code as EditorIcon,
   OpenInNew as OpenIcon,
   Delete as DeleteIcon,
+  ViewModule as TemplatesIcon,
 } from '@material-ui/icons';
 import { splunkAddonDevApiRef } from '@splunk-backstage/plugin-splunk-addon-dev-common';
 import type { SplunkAddonApp, AppStatus } from '@splunk-backstage/plugin-splunk-addon-dev-common';
@@ -120,6 +121,15 @@ export const AppListPage = () => {
     <Content>
       <ContentHeader title="Add-on Apps">
         <Button
+          variant="outlined"
+          color="default"
+          startIcon={<TemplatesIcon />}
+          onClick={() => navigate('templates')}
+          style={{ marginRight: 8 }}
+        >
+          Templates
+        </Button>
+        <Button
           variant="contained"
           color="primary"
           startIcon={<AddIcon />}
@@ -129,7 +139,8 @@ export const AppListPage = () => {
         </Button>
         <SupportButton>
           Manage Splunk add-on development environments. Each add-on runs
-          in its own isolated Splunk Enterprise Docker container.
+          in its own isolated Splunk Enterprise Docker container with optional
+          Docker-in-Docker support for testing containerized services.
         </SupportButton>
       </ContentHeader>
 
